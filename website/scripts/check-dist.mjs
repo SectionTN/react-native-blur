@@ -99,6 +99,53 @@ const landingChecks = {
     ).map((id) => `${id} lacks data-android="none"`),
 };
 
+const COMPONENT_PAGES = ['blur-view', 'progressive-blur-view', 'vibrancy-view', 'liquid-glass-view', 'liquid-glass-container', 'blur-switch'];
+const FILM_PAGES = COMPONENT_PAGES.filter((slug) => slug !== 'blur-switch');
+
+function article(html) {
+  return html.match(/<article\b[\s\S]*<\/article>/)?.[0] ?? '';
+}
+
+const docsChecks = {
+  'platform pills on component pages': (html, slug) =>
+    !COMPONENT_PAGES.includes(slug) || /data-pill=/.test(html) ? [] : ['no platform pills'],
+  'a preview stage with iOS, Android and Web tabs on film pages': (html, slug) => {
+    if (!FILM_PAGES.includes(slug)) return [];
+    if (!/data-preview-stage/.test(html)) return ['no preview stage'];
+    return ['ios', 'android', 'web']
+      .filter((tab) => !new RegExp(`<button\\b[^>]*role="tab"[^>]*data-tab="${tab}"`).test(html))
+      .map((tab) => `no ${tab} tab`);
+  },
+  'a how-it-draws line per platform on film pages': (html, slug) => {
+    if (!FILM_PAGES.includes(slug)) return [];
+    const list = html.match(/<ul\b[^>]*data-how-it-draws[\s\S]*?<\/ul>/)?.[0] ?? '';
+    const items = (list.match(/<li\b/g) ?? []).length;
+    return items === 3 ? [] : [`${items} how-it-draws lines`];
+  },
+  'no iframe loads before the Web tab is chosen': (html) =>
+    /<iframe\b[^>]*\ssrc=/.test(html) ? ['iframe has a src'] : [],
+  'every code block has a copy button': (html) => {
+    const body = article(html);
+    const blocks = (body.match(/<pre\b/g) ?? []).length;
+    const buttons = (body.match(/data-copy-code/g) ?? []).length;
+    return blocks === buttons ? [] : [`${blocks} code blocks, ${buttons} copy buttons`];
+  },
+  'every table in the article comes from a table component': (html) =>
+    (article(html).match(/<table\b(?![^>]*data-table=)[^>]*>/g) ?? []).map((t) => `raw ${t.slice(0, 60)}`),
+  'the sidebar groups guides before components': (html) => {
+    const nav = html.match(/<nav\b[^>]*data-sidebar[\s\S]*?<\/nav>/)?.[0] ?? '';
+    const issues = ['Get started', 'Guides', 'Components', 'Reference'].filter((g) => !nav.includes(`>${g}<`)).map((g) => `no ${g} group`);
+    const guide = nav.indexOf('/docs/reanimated"');
+    const component = nav.indexOf('/docs/blur-view"');
+    if (guide === -1 || component === -1 || guide > component) issues.push('Reanimated guide is not before the components');
+    return issues;
+  },
+  'no arrows in the page links': (html) =>
+    /&larr;|&rarr;|←|→/.test(visibleText(html)) ? ['arrow in a link'] : [],
+  'an edit link to the page source': (html, slug) =>
+    html.includes(`/edit/main/website/src/content/docs/${slug}.mdx"`) ? [] : ['no edit link'],
+};
+
 function filmSizes() {
   const dir = join(DIST, 'media/film');
   return readdirSync(dir)
@@ -112,6 +159,13 @@ for (const [name, check] of Object.entries(landingChecks)) {
   for (const issue of check(landing)) problems.push(`index.html: ${name}: ${issue}`);
 }
 problems.push(...filmSizes());
+const docsDir = join(DIST, 'docs');
+for (const slug of readdirSync(docsDir).filter((name) => statSync(join(docsDir, name)).isDirectory())) {
+  const html = readFileSync(join(docsDir, slug, 'index.html'), 'utf8');
+  for (const [name, check] of Object.entries(docsChecks)) {
+    for (const issue of check(html, slug)) problems.push(`docs/${slug}: ${name}: ${issue}`);
+  }
+}
 for (const file of htmlFiles(DIST)) {
   const html = readFileSync(file, 'utf8');
   for (const [name, check] of Object.entries(pageChecks)) {
